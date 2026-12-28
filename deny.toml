@@ -1,0 +1,28 @@
+[graph]
+# Include optional transports and platform-specific dependencies on every host.
+all-features = true
+
+[advisories]
+yanked = "deny"
+unmaintained = "all"
+unsound = "all"
+
+[licenses]
+allow = ["Apache-2.0", "BSD-3-Clause", "ISC", "MIT"]
+exceptions = [
+    { crate = "unicode-ident", allow = ["Unicode-3.0"] },
+    { crate = "webpki-root-certs", allow = ["CDLA-Permissive-2.0"] },
+]
+
+[bans]
+multiple-versions = "deny"
+wildcards = "deny"
+skip = [
+    { crate = "syn@2", reason = "jni-sys-macros uses syn 2 while jni-macros uses syn 3" },
+    { crate = "windows-link@0.100", reason = "jni uses windows-link 0.100 while windows-sys uses 0.2" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

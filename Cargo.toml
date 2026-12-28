@@ -1,20 +1,63 @@
 [package]
 name = "netnyan"
-version = "0.1.0"
-edition = "2021"
+version = "0.2.0"
+edition = "2024"
 authors = ["kumavale"]
-description = "netnyan is a replacement for netcat"
+description = "A TCP and UDP relay library and netcat-style CLI with optional TLS"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/kumavale/netnyan"
 categories = ["command-line-utilities"]
+include = [
+    "/src/",
+    "/Cargo.lock",
+    "/README.md",
+    "/LICENSE-*",
+    "/assets/white-meadow.gif",
+]
 
-[[bin]]
-name = "nn"
-path = "src/main.rs"
+[features]
+default = []
+log = ["dep:log", "mio?/log"]
+mio = ["dep:mio"]
+tls = ["dep:mio", "dep:rustls", "dep:rustls-platform-verifier"]
 
 [dependencies]
-anyhow = "1.0.95"
-clap = { version = "4.5.23", features = ["derive"] }
-tokio = { version = "1.42.0", features = ["full", "signal"] }
-tracing = "0.1.41"
-tracing-subscriber = "0.3.19"
+log = { version = "0.4", features = ["kv"], optional = true }
+mio = { version = "1", default-features = false, features = ["net", "os-poll"], optional = true }
+rustls = { version = "0.23.46", default-features = false, features = ["std", "tls12", "aws_lc_rs"], optional = true }
+rustls-platform-verifier = { version = "0.7.1", optional = true }
+
+[package.metadata.docs.rs]
+features = ["tls", "log"]
+
+[[example]]
+name = "logging"
+required-features = ["log"]
+
+[[example]]
+name = "tls_message"
+required-features = ["tls"]
+
+[[bench]]
+name = "loopback"
+harness = false
+test = true
+
+[[bench]]
+name = "cli"
+harness = false
+test = true
+
+[[bench]]
+name = "tls"
+harness = false
+test = true
+required-features = ["tls"]
+
+[[bench]]
+name = "broadcast"
+harness = false
+test = true
+
+[lints.rust]
+unsafe_code = "forbid"

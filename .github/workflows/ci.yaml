@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify GitHub Actions lockfile
+        uses: github/gh-actions-lock@verify/v0.5.1
+      - run: rustup update stable --no-self-update
+      - run: cargo fmt --check
+      - run: cargo fetch --locked
+      - run: cargo clippy --frozen --all-targets -- -D warnings
+      - run: cargo clippy --frozen --all-targets --all-features -- -D warnings
+      - run: cargo doc --frozen --no-deps --all-features
+        env:
+          RUSTDOCFLAGS: -D warnings
+
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup update stable --no-self-update
+      - run: cargo fetch --locked
+      - run: cargo test --frozen
+      - run: cargo test --frozen --features log --test logging
+      - run: cargo test --frozen --features mio --test broadcast --bench broadcast
+      - run: cargo test --frozen --features tls --test broadcast
+      - run: cargo test --frozen --all-features
+      - name: Check TLS interoperability with OpenSSL
+        if: runner.os == 'Linux'
+        timeout-minutes: 2
+        run: python3 tests/openssl_interop.py target/debug/nn
+      - name: Run examples
+        shell: bash
+        timeout-minutes: 2
+        run: |
+          for source in examples/*.rs; do
+            name=$(basename "$source" .rs)
+            cargo run --frozen --all-features --example "$name"
+          done
+      - if: runner.os == 'Linux'
+        run: cargo test --release --frozen
+      - if: runner.os == 'Linux'
+        run: cargo test --release --frozen --all-features

@@ -1,0 +1,32 @@
+name: cargo-deny
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Detect new advisories even when Cargo.lock has not changed.
+    - cron: '27 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deny-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  deny:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify GitHub Actions lockfile
+        uses: github/gh-actions-lock@verify/v0.5.1
+      - uses: taiki-e/install-action@v2.91.5
+        with:
+          tool: cargo-deny
+      - run: cargo deny --locked check
