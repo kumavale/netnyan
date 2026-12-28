@@ -167,5 +167,9 @@ workers go idle. The pause is excluded from the measurement.
 A separate three-client check holds the last socket open without reading.
 Both other clients must receive all 8 MiB and only the stalled one may be
 evicted. For plain TCP the first and last clients share a worker.
-The reported duration is a single observation. CI runs every case once
-through `cargo test --frozen --all-features`, without a speed threshold.
+The reported duration is a single observation.
+
+CI runs every case once through `cargo test --frozen --all-features`.
+For 8 MiB transfers, the test waits for all healthy readers to verify each
+512 KiB block before sending the next. This keeps their queues below the
+slow-client limit on busy runners. `cargo bench` streams all 8 MiB in one go.

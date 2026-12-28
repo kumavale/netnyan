@@ -18,15 +18,19 @@ fn bounded(socket: TcpStream) -> TcpStream {
 
 fn client(args: &[&str]) -> (Nn, TcpStream) {
     let listener = TcpListener::bind((LOOPBACK, 0)).unwrap();
-    listener.set_nonblocking(true).unwrap();
     let port = listener.local_addr().unwrap().port().to_string();
     let mut args = args.to_vec();
     args.extend([LOOPBACK, &port]);
     let process = Nn::start(&args);
+    (process, accept_peer(listener))
+}
+
+fn accept_peer(listener: TcpListener) -> TcpStream {
+    listener.set_nonblocking(true).unwrap();
     let start = Instant::now();
     loop {
         match listener.accept() {
-            Ok((peer, _)) => return (process, bounded(peer)),
+            Ok((peer, _)) => return bounded(peer),
             Err(err) if err.kind() == ErrorKind::WouldBlock => {
                 assert!(start.elapsed() < LIMIT, "nn did not connect");
                 thread::sleep(Duration::from_millis(5));
@@ -124,11 +128,8 @@ fn closed_stderr_does_not_interrupt_tcp_or_change_the_exit_code() {
             .status()
             .unwrap();
         assert!(status.success(), "{args:?}: {status}");
-        listener.set_nonblocking(true).unwrap();
         let mut payload = Vec::new();
-        bounded(listener.accept().unwrap().0)
-            .read_to_end(&mut payload)
-            .unwrap();
+        accept_peer(listener).read_to_end(&mut payload).unwrap();
         let expected: &[u8] = if args.contains(&"-z") { b"" } else { b"hello" };
         assert_eq!(payload, expected, "{args:?}");
     }

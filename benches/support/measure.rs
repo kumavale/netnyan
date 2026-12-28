@@ -6,6 +6,10 @@ pub struct Timings {
     p95: Duration,
 }
 
+pub fn benchmarking() -> bool {
+    env::args_os().any(|arg| arg == "--bench")
+}
+
 pub fn measure(
     name: &str,
     warmups: usize,
@@ -14,7 +18,7 @@ pub fn measure(
 ) -> io::Result<Option<Timings>> {
     // Cargo passes --bench only for benchmarks. Exercise the same data checks
     // once under cargo test, without publishing debug timings or gating on speed.
-    if !env::args_os().any(|arg| arg == "--bench") {
+    if !benchmarking() {
         run()?;
         println!("{name} ... ok");
         return Ok(None);

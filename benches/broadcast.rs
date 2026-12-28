@@ -91,17 +91,20 @@ impl Reader {
     fn check(
         mut self,
         expected: mpsc::Receiver<Arc<[u8]>>,
+        window: usize,
         done: &mpsc::Sender<io::Result<Instant>>,
     ) -> io::Result<()> {
         let mut buffer = vec![0; 64 * 1024];
         for payload in expected {
-            for chunk in payload.chunks(buffer.len()) {
-                let received = &mut buffer[..chunk.len()];
-                self.read().read_exact(received)?;
-                assert!(received == chunk, "broadcast payload mismatch");
-            }
-            if done.send(Ok(Instant::now())).is_err() {
-                return Ok(());
+            for block in payload.chunks(window) {
+                for chunk in block.chunks(buffer.len()) {
+                    let received = &mut buffer[..chunk.len()];
+                    self.read().read_exact(received)?;
+                    assert!(received == chunk, "broadcast payload mismatch");
+                }
+                if done.send(Ok(Instant::now())).is_err() {
+                    return Ok(());
+                }
             }
         }
         assert_eq!(self.read().read(&mut [0])?, 0, "unexpected trailing data");
@@ -116,9 +119,7 @@ impl Reader {
 
 // Called after admission but before starting client reader threads.
 fn resources(label: &str) {
-    if std::env::args_os().any(|arg| arg == "--bench")
-        && let Ok(status) = std::fs::read_to_string("/proc/self/status")
-    {
+    if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
         let counters: Vec<_> = status
             .lines()
             .filter(|s| s.starts_with("VmRSS:") || s.starts_with("Threads:"))
@@ -130,9 +131,9 @@ fn resources(label: &str) {
 fn group(protocol: Protocol, count: usize, stall: bool, data: &Arc<[u8]>) -> io::Result<()> {
     let (input, mut send) = io::pipe()?;
     let (admit, ready) = mpsc::channel();
-    let listener = Listener::bind(("127.0.0.1", 0))?
-        .timeout(LIMIT)
-        .shutdown_on_eof(true);
+    // Early peers are idle while the remaining TLS handshakes run. Limit
+    // shutdown separately from the per-client admission and read deadlines.
+    let listener = Listener::bind(("127.0.0.1", 0))?.quit_after_eof(LIMIT);
     let server = protocol
         .server(listener.into_broadcast())?
         .on_connect(move |_, n| admit.send(n).unwrap())
@@ -140,7 +141,8 @@ fn group(protocol: Protocol, count: usize, stall: bool, data: &Arc<[u8]>) -> io:
             assert!(
                 matches!(reason, BroadcastEnd::Finished)
                     || (stall && matches!(reason, BroadcastEnd::SlowClient)),
-                "{peer} disconnected unexpectedly: {reason:?}"
+                "{} x{count:02} {peer} disconnected unexpectedly: {reason:?}",
+                protocol.label()
             );
         });
     let addr = server.local_addr()?;
@@ -152,9 +154,13 @@ fn group(protocol: Protocol, count: usize, stall: bool, data: &Arc<[u8]>) -> io:
         assert_eq!(ready.recv_timeout(LIMIT).unwrap(), n);
     }
     let stalled = stall.then(|| clients.pop().unwrap());
-    if !stall {
+    let benchmark = measure::benchmarking();
+    if benchmark && !stall {
         resources(&label);
     }
+    // Under cargo test, keep each healthy reader below the 1 MiB queue limit
+    // even if it is briefly descheduled. Benchmarks stream the full payload.
+    let window = if benchmark { BULK } else { MIB / 2 };
     let healthy = clients.len();
     let mut total = 0;
     thread::scope(|scope| -> io::Result<()> {
@@ -166,7 +172,7 @@ fn group(protocol: Protocol, count: usize, stall: bool, data: &Arc<[u8]>) -> io:
             work.push(job);
             let tx = completed.clone();
             readers.push(scope.spawn(move || {
-                if let Err(err) = client.check(expected, &tx) {
+                if let Err(err) = client.check(expected, window, &tx) {
                     let _ = tx.send(Err(err));
                 }
             }));
@@ -177,17 +183,19 @@ fn group(protocol: Protocol, count: usize, stall: bool, data: &Arc<[u8]>) -> io:
                 job.send(bytes.clone()).unwrap();
             }
             let start = Instant::now();
-            send.write_all(bytes)?;
             let mut last = start;
-            for _ in 0..healthy {
-                last = last.max(done.recv_timeout(LIMIT).expect("reader timed out")?);
+            for block in bytes.chunks(window) {
+                send.write_all(block)?;
+                for _ in 0..healthy {
+                    last = last.max(done.recv_timeout(LIMIT).expect("reader timed out")?);
+                }
             }
             total += bytes.len() as u64;
             Ok(last - start)
         };
         if stall {
             let elapsed = transfer(data)?;
-            if std::env::args_os().any(|arg| arg == "--bench") {
+            if benchmark {
                 println!(
                     "{label} one stalled, both healthy readers received 8 MiB each in {elapsed:.2?}"
                 );
